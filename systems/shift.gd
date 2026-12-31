@@ -2,7 +2,7 @@ class_name AtelierShift
 extends RefCounted
 
 signal changed
-enum Phase { ARRIVING, WAITING, MOVING_TO_JEWELRY, STYLING, MOVING_TO_CHECKOUT, CHECKOUT, LEAVING, COMPLETE, FAILED }
+enum Phase { ARRIVING, WAITING, MOVING_TO_JEWELRY, WAITING_AT_JEWELRY, STYLIST_APPROACHING, STYLING, MOVING_TO_CHECKOUT, CHECKOUT, LEAVING, COMPLETE, FAILED }
 var phase: Phase = Phase.ARRIVING
 var elapsed: float = 0.0
 var patience: float = 0.0
@@ -25,9 +25,9 @@ func tick(delta: float) -> void:
 	elif phase == Phase.ARRIVING and elapsed >= float(config.get("arrival_time", 2)):
 		phase = Phase.WAITING
 		patience = maxf(0.0, patience - maxf(0.0, elapsed - maxf(previous, float(config.get("arrival_time", 2)))))
-	elif phase in [Phase.WAITING, Phase.STYLING, Phase.CHECKOUT]:
+	elif phase in [Phase.WAITING, Phase.WAITING_AT_JEWELRY, Phase.STYLIST_APPROACHING, Phase.STYLING, Phase.CHECKOUT]:
 		patience = maxf(0.0, patience - delta)
-	if patience <= 0.0 and phase in [Phase.WAITING, Phase.STYLING, Phase.CHECKOUT]:
+	if patience <= 0.0 and phase in [Phase.WAITING, Phase.WAITING_AT_JEWELRY, Phase.STYLIST_APPROACHING, Phase.STYLING, Phase.CHECKOUT]:
 		phase = Phase.FAILED
 	changed.emit()
 
@@ -40,11 +40,19 @@ func seat_customer() -> bool:
 
 func arrived_at_station() -> void:
 	match phase:
-		Phase.MOVING_TO_JEWELRY: phase = Phase.STYLING
+		Phase.MOVING_TO_JEWELRY: phase = Phase.WAITING_AT_JEWELRY
+		Phase.STYLIST_APPROACHING: phase = Phase.STYLING
 		Phase.MOVING_TO_CHECKOUT: phase = Phase.CHECKOUT
 		Phase.LEAVING: phase = Phase.COMPLETE
 		_: return
 	changed.emit()
+
+func start_consultation() -> bool:
+	if phase != Phase.WAITING_AT_JEWELRY:
+		return false
+	phase = Phase.STYLIST_APPROACHING
+	changed.emit()
+	return true
 
 func select_jewelry(item_id: String) -> bool:
 	if phase != Phase.STYLING:

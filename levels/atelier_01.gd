@@ -10,7 +10,12 @@ const ENTRY = Vector2(80, 360)
 const WAIT = Vector2(234, 448)
 const JEWEL = Vector2(654, 539)
 const CASH = Vector2(1070, 446)
-const HOME = Vector2(460, 490)
+const HOME = Vector2(1168, 439)
+const STYLIST_JEWEL = Vector2(763, 535)
+const JEWEL_ZONE = Rect2(510, 344, 300, 246)
+const FLOOR_ZONE = Rect2(15, 85, 1250, 525)
+const NO_POINTER = -2
+const MOUSE_POINTER = -1
 const ITEMS = [
 	{"id":"silver_cuff","name":"01 / SCULPTURAL CUFF","detail":"Brushed silver"},
 	{"id":"chain","name":"02 / FINE CHAIN","detail":"Polished silver"},
@@ -21,7 +26,11 @@ var shift: Shift
 var started := false
 var paused := false
 var arrival_pending := false
-var selected := false
+var drag_pointer: int = NO_POINTER
+var drag_offset := Vector2.ZERO
+var drag_origin := Vector2.ZERO
+var station_press: int = NO_POINTER
+var drop_highlight: Panel
 var last_phase := -1
 var travel: Tween
 var customer: Actor
@@ -39,7 +48,6 @@ var patience_bar: ProgressBar
 var patience_label: Label
 var request: Panel
 var request_label: Label
-var client_button: Button
 var jewel_button: Button
 var cash_button: Button
 var pause_button: Button
@@ -82,8 +90,10 @@ func build_world() -> void:
 	customer = Actor.new()
 	world.add_child(customer)
 	customer.setup("res://assets/customer.svg")
-	client_button = UI.button(world,"01  /  SELECT CLIENT",Rect2(120,458,228,43),select_client)
-	jewel_button = UI.button(world,"02  /  JEWELRY",Rect2(550,548,215,43),seat_customer)
+	jewel_button = UI.button(world,"JEWELRY",Rect2(550,548,215,43),start_consultation)
+	drop_highlight = UI.panel(world,JEWEL_ZONE,Color(0.84,0.73,0.57,0.09),UI.GOLD)
+	drop_highlight.visible = false
+	drop_highlight.z_index = 1
 	cash_button = UI.button(world,"03  /  COLLECT",Rect2(990,452,210,43),collect_payment)
 	request = UI.panel(world,Rect2(0,0,160,50),Color("e2d7c7"),Color("bca27e"))
 	UI.picture(request,"res://assets/silver_cuff.svg",Rect2(5,4,42,42))
@@ -147,7 +157,7 @@ func build_overlays() -> void:
 	UI.label(welcome,"THE ATELIER",Rect2(25,58,550,62),42,UI.WHITE,true)
 	UI.label(welcome,"Your first private jewelry consultation.",Rect2(25,130,550,35),21,UI.MUTED,true)
 	UI.picture(welcome,"res://assets/silver_cuff.svg",Rect2(249,169,102,102))
-	UI.label(welcome,"Welcome a client. Style her look. Collect payment.",Rect2(25,277,550,30),18,UI.WHITE,true)
+	UI.label(welcome,"Drag the client to Jewelry, then tap the station.",Rect2(25,277,550,30),18,UI.WHITE,true)
 	UI.button(welcome,"OPEN THE ATELIER",Rect2(150,333,300,52),begin_shift,true)
 	dialog = Control.new()
 	dialog.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -192,7 +202,9 @@ func reset_shift(run_now: bool) -> void:
 	started = run_now
 	paused = false
 	arrival_pending = false
-	selected = false
+	drag_pointer = NO_POINTER
+	station_press = NO_POINTER
+	customer.z_index = 0
 	last_phase = -1
 	customer.position = ENTRY
 	stylist.position = HOME
@@ -231,24 +243,120 @@ func move_customer_to_wait() -> void:
 		refresh()
 	)
 
-func select_client() -> void:
-	if not started or paused or arrival_pending or shift.phase != P.WAITING: return
-	selected = true
+# Pointer events are consumed only for active customer drags or station taps.
+# Native touch is handled directly; ignore its synthesized mouse duplicate.
+func _input(event: InputEvent) -> void:
+	if shift == null or not started or paused:
+		return
+	if event is InputEventMouseButton:
+		if event.device == InputEvent.DEVICE_ID_EMULATION or event.button_index != MOUSE_BUTTON_LEFT:
+			return
+		handle_pointer_button(MOUSE_POINTER, event.position, event.pressed)
+	elif event is InputEventMouseMotion:
+		if event.device != InputEvent.DEVICE_ID_EMULATION:
+			handle_pointer_motion(MOUSE_POINTER, event.position)
+	elif event is InputEventScreenTouch:
+		if event.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if event.canceled:
+			if drag_pointer == event.index: cancel_customer_drag()
+			if station_press == event.index: station_press = NO_POINTER
+			return
+		handle_pointer_button(event.index, event.position, event.pressed)
+	elif event is InputEventScreenDrag:
+		if event.device != InputEvent.DEVICE_ID_EMULATION:
+			handle_pointer_motion(event.index, event.position)
+
+func world_pointer(viewport_position: Vector2) -> Vector2:
+	return world.get_global_transform_with_canvas().affine_inverse() * viewport_position
+
+func handle_pointer_button(pointer: int, viewport_position: Vector2, pressed: bool) -> void:
+	var point := world_pointer(viewport_position)
+	if pressed:
+		if drag_pointer != NO_POINTER or station_press != NO_POINTER:
+			return
+		if begin_customer_drag(point, pointer):
+			get_viewport().set_input_as_handled()
+		elif shift.phase == P.WAITING_AT_JEWELRY and JEWEL_ZONE.has_point(point):
+			station_press = pointer
+			get_viewport().set_input_as_handled()
+	elif drag_pointer == pointer:
+		end_customer_drag(point)
+		get_viewport().set_input_as_handled()
+	elif station_press == pointer:
+		station_press = NO_POINTER
+		if JEWEL_ZONE.has_point(point): start_consultation()
+		get_viewport().set_input_as_handled()
+
+func handle_pointer_motion(pointer: int, viewport_position: Vector2) -> void:
+	if drag_pointer == pointer:
+		move_customer_drag(world_pointer(viewport_position))
+		get_viewport().set_input_as_handled()
+
+func begin_customer_drag(point: Vector2, pointer: int = MOUSE_POINTER) -> bool:
+	if not started or paused or arrival_pending or shift.phase != P.WAITING or not customer.visible or drag_pointer != NO_POINTER:
+		return false
+	var hitbox := Rect2(customer.position + Vector2(-51,-160),Vector2(102,170))
+	if not hitbox.has_point(point) and not request.get_rect().has_point(point):
+		return false
+	drag_pointer = pointer
+	drag_origin = customer.position
+	drag_offset = customer.position - point
+	customer.stop()
+	customer.z_index = 3
 	play_feedback("tap")
 	refresh()
+	return true
 
-func seat_customer() -> void:
-	if paused or not selected or arrival_pending: return
-	if shift.seat_customer():
-		selected = false
+func move_customer_drag(point: Vector2) -> void:
+	if drag_pointer == NO_POINTER: return
+	var target := point + drag_offset
+	customer.position = target.clamp(FLOOR_ZONE.position,FLOOR_ZONE.end)
+	drop_highlight.modulate = Color.WHITE if JEWEL_ZONE.has_point(point) else Color(1,1,1,0.55)
+
+func end_customer_drag(point: Vector2) -> void:
+	if drag_pointer == NO_POINTER: return
+	if not paused and JEWEL_ZONE.has_point(point) and shift.seat_customer():
+		drag_pointer = NO_POINTER
+		customer.z_index = 0
 		play_feedback("tap")
-		move_pair(JEWEL,Vector2(763,535))
+		move_actor(customer,JEWEL,true)
+	else:
+		cancel_customer_drag()
+	refresh()
+
+func cancel_customer_drag() -> void:
+	if drag_pointer == NO_POINTER: return
+	drag_pointer = NO_POINTER
+	customer.position = drag_origin
+	customer.z_index = 0
+	customer.stop()
+	refresh()
+
+func start_consultation() -> void:
+	if not started or paused: return
+	if shift.start_consultation():
+		play_feedback("tap")
+		move_actor(stylist,STYLIST_JEWEL,true)
+
+func move_actor(actor: Actor, destination: Vector2, advance_phase: bool) -> void:
+	if travel and travel.is_valid(): travel.kill()
+	actor.walk_toward(destination)
+	travel = create_tween()
+	var duration := clampf(actor.position.distance_to(destination)/355.0,0.15,2.5)
+	travel.tween_property(actor,"position",destination,duration)
+	travel.finished.connect(func():
+		actor.stop()
+		if advance_phase: shift.arrived_at_station()
+		refresh()
+	)
+	refresh()
 
 func choose_jewelry(id: String) -> void:
 	if paused or shift.phase != P.STYLING: return
 	if shift.select_jewelry(id):
 		play_feedback("good")
-		move_pair(CASH,Vector2(1168,439))
+		move_pair(CASH,HOME)
 	else:
 		play_feedback("wrong")
 	refresh()
@@ -257,7 +365,7 @@ func collect_payment() -> void:
 	if paused: return
 	if shift.checkout():
 		play_feedback("cash")
-		move_pair(ENTRY,HOME)
+		move_actor(customer,ENTRY,true)
 
 func move_pair(client_at: Vector2, stylist_at: Vector2) -> void:
 	if travel and travel.is_valid(): travel.kill()
@@ -278,6 +386,8 @@ func move_pair(client_at: Vector2, stylist_at: Vector2) -> void:
 
 func toggle_pause() -> void:
 	if not started or shift.phase in [P.COMPLETE,P.FAILED]: return
+	if drag_pointer != NO_POINTER: cancel_customer_drag()
+	station_press = NO_POINTER
 	paused = not paused
 	if travel and travel.is_valid():
 		if paused: travel.pause()
@@ -307,12 +417,12 @@ func refresh() -> void:
 	patience_bar.modulate = Color("e6a08c") if shift.patience_ratio() < 0.30 else Color.WHITE
 	patience_label.text = "%d%% remaining" % roundi(shift.patience_ratio()*100.0) if customer.visible else "Awaiting first client"
 	var interactive := started and not paused
-	client_button.disabled = not interactive or phase != P.WAITING or arrival_pending
-	client_button.text = "CLIENT SELECTED" if selected else "01  /  SELECT CLIENT"
-	jewel_button.disabled = not interactive or phase != P.WAITING or not selected or arrival_pending
+	jewel_button.disabled = not interactive or phase != P.WAITING_AT_JEWELRY
+	jewel_button.text = "DROP CLIENT HERE" if drag_pointer != NO_POINTER else ("START STYLING" if phase == P.WAITING_AT_JEWELRY else "JEWELRY")
+	drop_highlight.visible = interactive and drag_pointer != NO_POINTER
 	cash_button.disabled = not interactive or phase != P.CHECKOUT
 	pause_button.disabled = not interactive or phase in [P.COMPLETE,P.FAILED]
-	request.visible = started and not paused and phase == P.WAITING and not arrival_pending
+	request.visible = interactive and phase in [P.WAITING,P.WAITING_AT_JEWELRY] and not arrival_pending and drag_pointer == NO_POINTER
 	request.position = customer.position + Vector2(-75,-197)
 	intro.visible = not started
 	dialog.visible = interactive and phase == P.STYLING
@@ -325,10 +435,16 @@ func refresh() -> void:
 			status.text = "Your first private client is on her way."
 		P.WAITING:
 			step_label.text = "02 / WELCOME"
-			status.text = "Tap Jewelry to escort her to the station." if selected else "Select your client to begin her consultation."
+			status.text = "Drop her on the jewelry station." if drag_pointer != NO_POINTER else "Drag your client to the jewelry station."
 		P.MOVING_TO_JEWELRY:
-			step_label.text = "03 / CONSULTATION"
-			status.text = "Escort your client to the jewelry display."
+			step_label.text = "03 / SEATING"
+			status.text = "Your client is taking her place."
+		P.WAITING_AT_JEWELRY:
+			step_label.text = "04 / READY FOR STYLING"
+			status.text = "Tap the jewelry station to send your stylist."
+		P.STYLIST_APPROACHING:
+			step_label.text = "04 / CONSULTATION"
+			status.text = "Your stylist is on the way."
 		P.STYLING:
 			step_label.text = "03 / CONSULTATION"
 			status.text = "Find the piece she requested."
@@ -348,6 +464,12 @@ func refresh() -> void:
 		P.FAILED:
 			step_label.text = "SHIFT CLOSED"
 			status.text = "The client ran out of patience or time."
+			if drag_pointer != NO_POINTER:
+				drag_pointer = NO_POINTER
+				customer.position = drag_origin
+				customer.z_index = 0
+				drop_highlight.visible = false
+			station_press = NO_POINTER
 			if travel and travel.is_valid(): travel.kill()
 			customer.stop()
 			stylist.stop()
