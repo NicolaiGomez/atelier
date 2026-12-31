@@ -1,22 +1,25 @@
-# Atelier Rush — 0.0.1
+# Atelier Rush — 0.0.2
 
-A landscape-first 2D fashion time-management game. Godot 4.3+ / GDScript. Open `project.godot` in Godot and press F5. No Xcode required for desktop testing.
+Landscape-first fashion time management in Godot 4.3+ / GDScript.
 
-## First level
-A single client arrives after two seconds. Seat her, select the sculptural silver cuff, collect payment, and watch her leave. Wrong selections cost patience. The checkout awards a tip based on remaining patience. Pause or restart anytime.
+## Play
+Import project.godot in Godot and press F5. Open the atelier; after the customer walks in, select her, tap Jewelry, choose the sculptural silver cuff, and collect payment. Incorrect choices cost five seconds of patience. Earn a tip and up to three stars. Restart or pause at any time during service; sound can be muted.
 
-## Layout
-- `levels/atelier_01.tscn` — level entry scene.
-- `levels/atelier_01.gd` — temporary view/controller and movement tweens.
-- `levels/atelier_01.json` — level parameters.
-- `systems/shift.gd` — independent rules/state machine.
-- `assets/` — original temporary SVG graphics, separate from UI logic.
-- `tests/` — headless rule tests.
+## Structure
+- levels/ — configuration and level controller.
+- systems/shift.gd — deterministic customer/shift rules and scoring.
+- systems/feedback.gd — generated original UI sound cues.
+- characters/actor.gd — reusable sprite movement and idle motion.
+- ui/atelier_theme.gd — shared controls and theme.
+- assets/stations/ — independent station SVGs, alongside room, characters, jewelry.
+- tests/ — headless rule checks.
 
-## Checks
+The visual pass is original vector artwork inspired by the approved brutalist concept, not the final generated cinematic art. The repository is public, so the concept PNGs are not included. This level supports a single customer; consultation, fitting, and finishing stations are visible but inactive. Movement uses scripted routes rather than general pathfinding. No native iOS build or device validation yet.
+
+## Run checks
 ```sh
 godot --headless --editor --path . --import
 godot --headless --path . --script res://tests/test_shift.gd
 godot --headless --path . --quit-after 10
 ```
-Use the path to the Godot executable on macOS if `godot` is not on PATH (e.g. `/Applications/Godot.app/Contents/MacOS/Godot`). CI is configured for Godot 4.3. This starter was prepared without a Godot executable available; run these checks locally before merging. The SVG art is deliberately temporary, and actual art sprites, pathfinding, independent station scenes, and multi-customer scheduling are not implemented yet. This is a vertical slice, not the final architecture. The approved concept artwork is kept outside the public repository. For iOS exports, include the JSON level files in the export preset non-resource file filter (`*.json`); exclude tests. Xcode and signing will be needed later.
+On macOS use /Applications/Godot.app/Contents/MacOS/Godot if godot is not on PATH. For iOS, include *.json in the export preset and exclude tests; Xcode/signing still required. Verify touch, safe-area layout, performance and audio on physical hardware before release.

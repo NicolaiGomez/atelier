@@ -2,7 +2,6 @@ class_name AtelierShift
 extends RefCounted
 
 signal changed
-
 enum Phase { ARRIVING, WAITING, MOVING_TO_JEWELRY, STYLING, MOVING_TO_CHECKOUT, CHECKOUT, LEAVING, COMPLETE, FAILED }
 var phase: Phase = Phase.ARRIVING
 var elapsed: float = 0.0
@@ -16,20 +15,20 @@ func _init(settings: Dictionary = {}) -> void:
 	patience = float(config.get("patience", 55))
 
 func tick(delta: float) -> void:
-	if phase in [Phase.COMPLETE, Phase.FAILED]:
+	if phase in [Phase.COMPLETE, Phase.FAILED, Phase.LEAVING]:
 		return
 	delta = maxf(0.0, delta)
-	elapsed += delta
+	var previous := elapsed
+	elapsed = minf(elapsed + delta, float(config.get("duration", 120)))
 	if elapsed >= float(config.get("duration", 120)):
 		phase = Phase.FAILED
-		changed.emit()
-		return
-	if phase == Phase.ARRIVING and elapsed >= float(config.get("arrival_time", 2)):
+	elif phase == Phase.ARRIVING and elapsed >= float(config.get("arrival_time", 2)):
 		phase = Phase.WAITING
+		patience = maxf(0.0, patience - maxf(0.0, elapsed - maxf(previous, float(config.get("arrival_time", 2)))))
 	elif phase in [Phase.WAITING, Phase.STYLING, Phase.CHECKOUT]:
 		patience = maxf(0.0, patience - delta)
-		if patience <= 0.0:
-			phase = Phase.FAILED
+	if patience <= 0.0 and phase in [Phase.WAITING, Phase.STYLING, Phase.CHECKOUT]:
+		phase = Phase.FAILED
 	changed.emit()
 
 func seat_customer() -> bool:
@@ -64,11 +63,16 @@ func select_jewelry(item_id: String) -> bool:
 func checkout() -> bool:
 	if phase != Phase.CHECKOUT:
 		return false
-	var ratio: float = clampf(patience / maxf(1.0, float(config.get("patience", 55))), 0.0, 1.0)
-	earnings = int(config.get("payment", 150)) + roundi(float(config.get("max_tip", 30)) * ratio)
+	earnings = int(config.get("payment", 150)) + roundi(float(config.get("max_tip", 30)) * patience_ratio())
 	phase = Phase.LEAVING
 	changed.emit()
 	return true
+
+func patience_ratio() -> float:
+	return clampf(patience / maxf(1.0, float(config.get("patience", 55))), 0.0, 1.0)
+
+func tip() -> int:
+	return maxi(0, earnings - int(config.get("payment", 150)))
 
 func stars() -> int:
 	var count: int = 0
