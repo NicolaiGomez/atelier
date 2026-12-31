@@ -1,0 +1,10 @@
+{
+  "id": "atelier_01",
+  "duration": 120,
+  "arrival_time": 2,
+  "patience": 55,
+  "request": "silver_cuff",
+  "payment": 150,
+  "max_tip": 30,
+  "star_thresholds": [100, 150, 175]
+}
